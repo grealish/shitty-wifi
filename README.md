@@ -62,28 +62,41 @@ When analyzing the URLs dropped in `captiveportal_urls.md` and inspecting the ho
 ```bash
 ./captive_login.sh --check
 ```
+
+### 4. Test External Connectivity (Ping & Public IP)
+Test ICMP reachability to `8.8.8.8` and verify public egress IP via `ifconfig.co/json`:
+```bash
+./captive_login.sh --test
+```
 *Output:*
 ```text
-[*] Interface: wlP4p1s0 | IP: 10.12.0.92 | MAC: 9A:CD:79:8C:AA:FB
-[*] Gateway:   10.12.0.1 | Portal: portaltres.ib.playa.com (3.3.3.3)
-[+] Authenticated on Mikrotik HotSpot!
-  User:       I13-184599
-  Session:    8m12s / 6d23h51m48s
-  Data I/O:   37.7 KiB / 119.2 KiB
-[+] Internet connectivity: ONLINE (Verified)
+[*] Verifying external connectivity via interface wlP4p1s0...
+
+  [1/2] ICMP Ping Test to Outside Internet (8.8.8.8)
+[+] ICMP to outside internet (8.8.8.8): REACHABLE (0% loss, avg 26.545ms)
+      64 bytes from 8.8.8.8: icmp_seq=1 ttl=111 time=34.9 ms
+      64 bytes from 8.8.8.8: icmp_seq=2 ttl=111 time=22.8 ms
+      64 bytes from 8.8.8.8: icmp_seq=3 ttl=111 time=21.9 ms
+      3 packets transmitted, 3 received, 0% packet loss, time 2004ms
+      rtt min/avg/max/mdev = 21.905/26.545/34.916/5.930 ms
+
+  [2/2] External Public IP Verification (curl ifconfig.co/json)
+[+] WiFi External Public IP: 209.35.184.218
+      Location: Solidaridad, Quintana Roo, Mexico
+      Network:  GigNet, S.A. de C.V. (AS265547)
 ```
 
-### 4. Force Re-authentication
+### 5. Force Re-authentication
 ```bash
 ./captive_login.sh --force
 ```
 
-### 5. Log Out
+### 6. Log Out
 ```bash
 ./captive_login.sh --logout
 ```
 
-### 6. Background Keep-Alive Daemon Mode
+### 7. Background Keep-Alive Daemon Mode
 If the connection frequently drops or roams between APs, run in daemon mode to check every 60 seconds (or custom interval) and automatically re-authenticate if disconnected:
 ```bash
 ./captive_login.sh --daemon 30
@@ -95,10 +108,11 @@ If the connection frequently drops or roams between APs, run in daemon mode to c
 
 | Flag | Long Option | Description |
 |---|---|---|
-| `-s` | `--surname <NAME>` | Guest surname / key (default: `GREALISH` or `$HOTEL_SURNAME`) |
-| `-r` | `--room <NUM>` | Guest room number / ticket (default: `1726` or `$HOTEL_ROOM`) |
+| `-s` | `--surname <NAME>` | Guest surname / key (default: `$HOTEL_SURNAME`) |
+| `-r` | `--room <NUM>` | Guest room number / ticket (default: `$HOTEL_ROOM`) |
 | `-i` | `--interface <DEV>` | Wireless interface to bind (auto-detected if omitted) |
-| `-c` | `--check` | Check status only, do not log in |
+| `-c` | `--check` | Check status and run connectivity tests |
+| `-t` | `--test` | Run external connectivity tests (ICMP ping & ifconfig.co/json) |
 | `-l` | `--logout` | Log out of Mikrotik hotspot session |
 | `-f` | `--force` | Force re-login even if already online |
 | `-d` | `--daemon [SECS]` | Keep-alive loop mode (default check interval: 60s) |

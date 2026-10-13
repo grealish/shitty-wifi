@@ -19,6 +19,7 @@ ROOM="$DEFAULT_ROOM"
 IFACE="$DEFAULT_INTERFACE"
 FORCE_LOGIN=0
 CHECK_ONLY=0
+TEST_ONLY=0
 DO_LOGOUT=0
 DAEMON_MODE=0
 DAEMON_INTERVAL=60
@@ -50,6 +51,7 @@ Options:
   -r, --room <NUMBER>       Guest room number / ticket (default: "$DEFAULT_ROOM")
   -i, --interface <IFACE>   Network interface to use (auto-detected if omitted)
   -c, --check               Check connection and login status only
+  -t, --test                Test external connectivity (ping 8.8.8.8 and ifconfig.co IP)
   -l, --logout              Log out from the Mikrotik hotspot session
   -f, --force               Force re-authentication even if already connected
   -d, --daemon [SECS]       Run in keep-alive daemon mode (check every N sec, default: 60)
@@ -64,6 +66,7 @@ Examples:
   $(basename "$0")
   $(basename "$0") -s GREALISH -r 1726
   $(basename "$0") --check
+  $(basename "$0") --test
   $(basename "$0") --daemon 30
 EOF
 }
@@ -79,6 +82,8 @@ while [[ $# -gt 0 ]]; do
             IFACE="$2"; shift 2 ;;
         -c|--check)
             CHECK_ONLY=1; shift ;;
+        -t|--test)
+            TEST_ONLY=1; shift ;;
         -l|--logout)
             DO_LOGOUT=1; shift ;;
         -f|--force)
@@ -199,6 +204,65 @@ test_internet() {
     return 1
 }
 
+# Detailed external connectivity verification (ICMP ping & public IP via ifconfig.co)
+test_external_connectivity() {
+    echo ""
+    log_info "Verifying external connectivity via interface ${BOLD}$IFACE${NC}..."
+
+    # 1. ICMP Ping test to outside internet (8.8.8.8)
+    echo -e "\n  ${BOLD}[1/2] ICMP Ping Test to Outside Internet (8.8.8.8)${NC}"
+    local ping_output
+    if ping_output=$(ping -c 3 -W 2 -I "$IFACE" 8.8.8.8 2>&1); then
+        local stats
+        stats=$(echo "$ping_output" | grep -A2 "statistics" | tail -n2)
+        local loss
+        loss=$(echo "$stats" | grep -oP '\d+(?=% packet loss)' || true)
+        local rtt
+        rtt=$(echo "$stats" | grep -oP 'rtt min/avg/max/mdev = \K[0-9./]+' || echo "$stats" | grep -oP 'round-trip min/avg/max = \K[0-9./]+' || true)
+        local avg_rtt=""
+        if [[ -n "$rtt" ]]; then
+            avg_rtt=$(echo "$rtt" | awk -F/ '{print $2}')
+        fi
+
+        log_success "ICMP to outside internet (8.8.8.8): REACHABLE (${loss:-0}% loss${avg_rtt:+, avg ${avg_rtt}ms})"
+        echo "$ping_output" | grep -E '^64 bytes' | sed 's/^/      /'
+        echo "$stats" | sed 's/^/      /'
+    else
+        log_error "ICMP to outside internet (8.8.8.8): BLOCKED / UNREACHABLE"
+        echo "$ping_output" | sed 's/^/      /'
+    fi
+
+    # 2. External Public IP check via ifconfig.co/json
+    echo -e "\n  ${BOLD}[2/2] External Public IP Verification (curl ifconfig.co/json)${NC}"
+    local ifconfig_raw
+    ifconfig_raw=$(curl -s --interface "$IFACE" --connect-timeout 6 "https://ifconfig.co/json" 2>/dev/null || true)
+
+    if [[ -n "$ifconfig_raw" ]] && echo "$ifconfig_raw" | jq -e '.ip' &>/dev/null; then
+        local ext_ip ext_country ext_region ext_city ext_asn ext_org
+        ext_ip=$(echo "$ifconfig_raw" | jq -r '.ip // empty')
+        ext_country=$(echo "$ifconfig_raw" | jq -r '.country // empty')
+        ext_region=$(echo "$ifconfig_raw" | jq -r '.region_name // empty')
+        ext_city=$(echo "$ifconfig_raw" | jq -r '.city // empty')
+        ext_asn=$(echo "$ifconfig_raw" | jq -r '.asn // empty')
+        ext_org=$(echo "$ifconfig_raw" | jq -r '.asn_org // empty')
+
+        log_success "WiFi External Public IP: ${BOLD}$ext_ip${NC}"
+        [[ -n "$ext_city" || -n "$ext_country" ]] && echo -e "      Location: ${ext_city:+$ext_city, }${ext_region:+$ext_region, }$ext_country"
+        [[ -n "$ext_org" || -n "$ext_asn" ]] && echo -e "      Network:  ${ext_org:+$ext_org }${ext_asn:+($ext_asn)}"
+    else
+        local plain_ip
+        plain_ip=$(curl -s --interface "$IFACE" --connect-timeout 5 "https://ifconfig.co" 2>/dev/null | tr -d '\r\n' || true)
+        [[ -z "$plain_ip" ]] && plain_ip=$(curl -s --interface "$IFACE" --connect-timeout 5 "https://ifconfig.me" 2>/dev/null | tr -d '\r\n' || true)
+
+        if [[ -n "$plain_ip" && "$plain_ip" =~ ^[0-9.]+$ ]]; then
+            log_success "WiFi External Public IP: ${BOLD}$plain_ip${NC}"
+        else
+            log_error "Failed to retrieve external public IP via $IFACE."
+        fi
+    fi
+    echo ""
+}
+
 # Query Mikrotik Hotspot status page
 show_hotspot_status() {
     detect_interface
@@ -237,14 +301,12 @@ show_hotspot_status() {
         echo -e "  ${BOLD}User:${NC}       ${user_line:-Unknown}"
         echo -e "  ${BOLD}Session:${NC}    ${time_left:-Active}"
         echo -e "  ${BOLD}Data I/O:${NC}   ${bytes_io:-N/A}"
+    fi
 
-        if test_internet; then
-            log_success "Internet connectivity: ONLINE (Verified)"
-            return 0
-        else
-            log_warn "Authenticated on hotspot, but internet probe did not return 204."
-            return 1
-        fi
+    if test_internet; then
+        log_success "Internet connectivity: ONLINE (Verified)"
+        test_external_connectivity
+        return 0
     else
         log_warn "Hotspot status: NOT LOGGED IN / Captive portal active."
         return 1
@@ -460,7 +522,12 @@ run_daemon() {
 }
 
 # Main execution dispatch
-if [[ $CHECK_ONLY -eq 1 ]]; then
+if [[ $TEST_ONLY -eq 1 ]]; then
+    detect_interface
+    get_network_details
+    test_external_connectivity
+    exit 0
+elif [[ $CHECK_ONLY -eq 1 ]]; then
     show_hotspot_status
     exit $?
 elif [[ $DO_LOGOUT -eq 1 ]]; then
