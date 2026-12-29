@@ -1,16 +1,75 @@
 # ShittyWiFi - Automated Captive Portal Auto-Login
 
-Automated, resilient bash script to seamlessly authenticate through crappy captive portals without needing a browser.
+Automated, resilient bash scripts to seamlessly authenticate through crappy captive portals without needing a browser.
 
-Supports:
-1. **Boingo Wireless Free Airport Wi-Fi** (e.g. JFK Airport Terminal 7, and standard Boingo venue networks).
-2. **HMobile / Iberostar & Playa Resorts** (MikroTik RouterOS 1100 NAS + HMobile CMS).
+### Scripts Included
+1. **[`captive_login.sh`](captive_login.sh)** (symlink: `shittywifi.sh`)
+   - **Boingo Wireless Free Airport Wi-Fi** (e.g. JFK Airport Terminal 7, and standard Boingo venue networks).
+   - **HMobile / Iberostar & Playa Resorts** (MikroTik RouterOS 1100 NAS + HMobile CMS).
+2. **[`peplink_login.sh`](peplink_login.sh)**
+   - **Peplink InControl2 Captive Portals** — widely deployed across rail networks and transit providers worldwide (e.g. **Irish Rail / Iarnród Éireann**, intercity trains, buses, and ferries).
 
-Includes automatic portal provider detection, broken-DNS workarounds, keep-alive daemon mode, and comprehensive external connectivity verification.
+Includes automatic portal discovery, broken-DNS workarounds, keep-alive daemon mode, and comprehensive external connectivity verification.
 
 ---
 
-## 🛫 Boingo Wireless Airport Wi-Fi Support
+## 🚆 Peplink InControl2 / Rail Wi-Fi (`peplink_login.sh`)
+
+### How Peplink Captive Portals Work
+Peplink routers on trains and transit networks intercept plain HTTP requests and redirect to a local portal page (`https://captive-portal.peplink.com:8000/cdn/<hash>/portal_cdn.cgi?...`) carrying router-signed parameters (`sn`, `cp_id`, `ssid`, `time`, `checksum`, `client_mac`, `host_ip`, `host_mac`). The browser then talks to a regional Peplink InControl2 cloud shard (`https://guest<N>.ic.peplink.com/cp/...`), which authorizes your MAC directly on the onboard router.
+
+### How `peplink_login.sh` Automates It
+1. **Auto-Discovery or Direct URL**:
+   Probes standard HTTP endpoints to capture the router-signed redirect URL automatically, or accepts the URL directly on the CLI.
+2. **Dynamic Backend & Mode Detection**:
+   Fetches `portal_cdn.cgi` and `login.html` from the local Peplink gateway (with `--resolve` fallback to `host_ip`) to discover the exact InControl2 shard (`guest7.ic.peplink.com`, etc.) and supported authentication modes (`open`, `guest`, `email`, `email_skip`, `token`) — nothing hardcoded to a single train or country.
+3. **Session Resume + Fresh Login**:
+   - Checks `GET /cp/session/resume` first to seamlessly resume an existing session.
+   - Otherwise submits the appropriate login flow (`open` click-through, `email_skip`, `email`, or `token`) with marketing opt-out by default (`market_opt_in=false`).
+4. **State Caching & Train Roaming**:
+   Caches portal session metadata in `~/.cache/shittywifi/peplink_state.json` (`chmod 600`) so `--check` and `--logout` work without re-pasting URLs, and includes `--daemon` mode for roaming across train carriages.
+
+### Peplink Usage Examples
+```bash
+# Auto-detect portal redirect & log in
+./peplink_login.sh
+
+# Specify an email address for email-gated portals (e.g. Irish Rail)
+./peplink_login.sh -e you@example.com
+
+# Pass a captured Peplink redirect URL directly
+./peplink_login.sh "https://captive-portal.peplink.com:8000/cdn/.../portal_cdn.cgi?checksum=..."
+
+# Check Peplink cloud session status, remaining quota, ICMP ping & public IP
+./peplink_login.sh --check
+
+# Run external connectivity tests only (ping 8.8.8.8 + ifconfig.co/json)
+./peplink_login.sh --test
+
+# Log out of the Peplink session
+./peplink_login.sh --logout
+
+# Keep-alive daemon (re-authenticates automatically if dropped while travelling)
+./peplink_login.sh --daemon 30
+```
+
+| Option | Argument | Description |
+|---|---|---|
+| `[URL]` / `-u`, `--url` | `<URL>` | Direct Peplink captive portal redirect URL |
+| `-e`, `--email` | `<EMAIL>` | Email address for email-gated portals (env: `PEPLINK_EMAIL`) |
+| `-m`, `--mode` | `<MODE>` | `auto`, `resume`, `open`, `email`, `email_skip`, `token` |
+| `-k`, `--token` | `<CODE>` | Voucher/access token for token-gated portals |
+| `--marketing` | | Opt in to marketing emails (default: opt out) |
+| `-i`, `--interface` | `<DEV>` | Wireless interface to bind (auto-detected if omitted) |
+| `-c`, `--check` | | Query Peplink cloud session status & verify external connectivity |
+| `-t`, `--test` | | Run ICMP ping (`8.8.8.8`) & `ifconfig.co/json` verification |
+| `-l`, `--logout` | | Sign out of active Peplink session |
+| `-f`, `--force` | | Force re-authentication even if already online |
+| `-d`, `--daemon` | `[SECS]` | Keep-alive loop mode (default: 60s) |
+
+---
+
+## 🛫 Boingo Wireless Airport Wi-Fi Support (`captive_login.sh`)
 
 ### The Problem
 Boingo airport networks often exhibit:
